@@ -1,0 +1,18 @@
+# Core server
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic-settings>=2.6.0
+python-multipart>=0.0.12
+websockets>=13.0
+
+# Audio processing
+numpy>=1.26.0
+soundfile>=0.12.1
+
+# Cohere Transcribe 2 (requires Python 3.11+ & transformers >= 5.27.0)
+transformers[torch,audio]>=5.27.0
+accelerate>=1.0.0
+
+# Testing / CLI client
+httpx>=0.27.0
+pytest>=8.0.0

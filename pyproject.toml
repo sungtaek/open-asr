@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cohere-transcribe-streaming"
+version = "0.1.0"
+description = "FastAPI GPU streaming ASR server powered by Cohere Transcribe 2 with 0.5s chunk accumulation"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "pydantic-settings>=2.6.0",
+    "python-multipart>=0.0.12",
+    "websockets>=13.0",
+    "numpy>=1.26.0",
+    "soundfile>=0.12.1",
+    "transformers[torch,audio]>=5.27.0",
+    "accelerate>=1.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "httpx>=0.27.0",
+    "pytest>=8.0.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]

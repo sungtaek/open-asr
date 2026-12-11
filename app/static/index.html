@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cohere Transcribe 2 — GPU 실시간 스트리밍 ASR</title>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --panel: #131a2e;
+      --panel-2: #1a233d;
+      --border: #273459;
+      --text: #e8eefc;
+      --muted: #93a4c8;
+      --accent: #38bdf8;
+      --accent-2: #22c55e;
+      --danger: #ef4444;
+      --warn: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans KR", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      min-height: 100vh;
+      padding: 24px;
+    }
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 20px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.25rem;
+      letter-spacing: -0.02em;
+    }
+    .subtitle {
+      color: var(--muted);
+      font-size: 0.85rem;
+      margin-top: 4px;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      background: var(--muted);
+    }
+    .dot.ok { background: var(--accent-2); box-shadow: 0 0 8px var(--accent-2); }
+    .dot.live { background: var(--danger); box-shadow: 0 0 8px var(--danger); animation: pulse 1.2s infinite; }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+    }
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    label {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+    select, input[type="number"] {
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.9rem;
+    }
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    button {
+      border: none;
+      border-radius: 10px;
+      padding: 10px 16px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: transform 0.08s ease, opacity 0.15s ease;
+    }
+    button:active { transform: scale(0.98); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: var(--accent); color: #051320; }
+    .btn-danger { background: var(--danger); color: #fff; }
+    .btn-secondary { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); }
+    .file-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--panel-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 0.88rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .file-label input { display: none; }
+
+    .meter-wrap {
+      margin-top: 14px;
+      height: 8px;
+      background: var(--panel-2);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .meter-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent-2), var(--accent));
+      transition: width 0.08s linear;
+    }
+
+    .transcript-box {
+      min-height: 220px;
+      max-height: 420px;
+      overflow-y: auto;
+      background: #080c18;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      line-height: 1.75;
+      font-size: 1.12rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .committed { color: var(--text); }
+    .partial { color: var(--accent); font-style: italic; }
+    .placeholder { color: #546488; font-size: 0.95rem; }
+
+    .metrics {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+      margin-top: 14px;
+    }
+    .metric {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .metric-label { font-size: 0.74rem; color: var(--muted); }
+    .metric-value { font-size: 1.05rem; font-weight: 700; margin-top: 3px; }
+    .log {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.78rem;
+      color: var(--muted);
+      max-height: 120px;
+      overflow-y: auto;
+      background: #080c18;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Cohere Transcribe 2 — GPU 실시간 스트리밍 ASR</h1>
+        <div class="subtitle">0.5초 단위 PCM 청크 누적 → 전체 윈도우 재호출 (FastAPI WebSocket)</div>
+      </div>
+      <div class="badge" id="gpuBadge">
+        <span class="dot" id="statusDot"></span>
+        <span id="gpuText">서버 상태 확인 중...</span>
+      </div>
+    </header>
+
+    <section class="card">
+      <div class="controls-grid">
+        <label>
+          언어 (Language)
+          <select id="language">
+            <option value="ko" selected>한국어 (ko)</option>
+            <option value="en">영어 (en)</option>
+            <option value="ja">일본어 (ja)</option>
+            <option value="zh">중국어 (zh)</option>
+            <option value="auto">자동 감지 (auto)</option>
+            <option value="fr">프랑스어 (fr)</option>
+            <option value="de">독일어 (de)</option>
+            <option value="es">스페인어 (es)</option>
+          </select>
+        </label>
+        <label>
+          전사 모드 (Mode)
+          <select id="transcriptMode">
+            <option value="verbatim" selected>verbatim (발화 그대로)</option>
+            <option value="clean">clean (추임새 제거)</option>
+          </select>
+        </label>
+        <label>
+          스트리밍 호출 주기 (초)
+          <input id="stepSec" type="number" min="0.2" max="5.0" step="0.1" value="0.5" />
+        </label>
+        <label>
+          무음 자동 확정 (초, 0=끔)
+          <input id="silenceCommitSec" type="number" min="0" max="10" step="0.5" value="1.0" />
+        </label>
+        <label>
+          최대 누적 윈도우 (초)
+          <input id="maxWindowSec" type="number" min="5" max="35" step="1" value="25" />
+        </label>
+      </div>
+
+      <div class="actions">
+        <select id="sampleSelect" style="min-width: 220px;">
+          <option value="">내장 샘플 불러오는 중...</option>
+        </select>
+        <button id="btnStreamSample" class="btn-primary">샘플 0.5초 스트리밍 시작</button>
+        <button id="btnStop" class="btn-danger" disabled>중지 및 확정</button>
+        <button id="btnReset" class="btn-secondary">초기화</button>
+        <label class="file-label">
+          내 PC 오디오 파일 선택
+          <input id="fileInput" type="file" accept="audio/*" />
+        </label>
+        <button id="btnStartMic" class="btn-secondary">마이크 시작</button>
+      </div>
+
+      <div style="margin-top: 10px; display: flex; align-items: center; gap: 10px; font-size: 0.84rem; color: var(--muted);">
+        <input id="playAudioToggle" type="checkbox" checked />
+        <label for="playAudioToggle" style="flex-direction: row; gap: 6px; cursor: pointer;">
+          스트리밍 중 오디오 함께 재생 (스피커로 들으면서 실시간 인식 확인)
+        </label>
+      </div>
+
+      <div class="meter-wrap" title="입력 음량 레벨">
+        <div class="meter-fill" id="levelMeter"></div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="transcript-box" id="transcriptBox">
+        <span class="placeholder">마이크를 시작하거나 오디오 파일을 선택하면 0.5초 단위로 누적 인식 결과가 실시간 표시됩니다.</span>
+      </div>
+
+      <div class="metrics">
+        <div class="metric">
+          <div class="metric-label">최근 추론 시간</div>
+          <div class="metric-value" id="mInfer">-</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">RTF (추론/오디오)</div>
+          <div class="metric-value" id="mRtf">-</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">현재 누적 윈도우</div>
+          <div class="metric-value" id="mWindow">-</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">총 전송 오디오</div>
+          <div class="metric-value" id="mTotal">-</div>
+        </div>
+        <div class="metric">
+          <div class="metric-label">호출 횟수 (Revision)</div>
+          <div class="metric-value" id="mRev">0</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="log" id="logBox"></div>
+    </section>
+  </div>
+
+  <script>
+    const TARGET_SR = 16000;
+    let ws = null;
+    let audioCtx = null;
+    let mediaStream = null;
+    let processorNode = null;
+    let sendBuffer = [];
+    let sendBufferSamples = 0;
+    let fileAbortController = null;
+    let playbackAudioEl = null;
+
+    const $ = (id) => document.getElementById(id);
+
+    function log(msg) {
+      const ts = new Date().toLocaleTimeString();
+      const box = $("logBox");
+      box.textContent += `[${ts}] ${msg}\n`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setLiveStatus(isLive, label) {
+      const dot = $("statusDot");
+      dot.className = isLive ? "dot live" : "dot ok";
+      if (label) $("gpuText").textContent = label;
+    }
+
+    async function loadSamples() {
+      const sel = $("sampleSelect");
+      try {
+        const res = await fetch("/samples");
+        const data = await res.json();
+        const samples = data.samples || [];
+        sel.innerHTML = "";
+        if (samples.length === 0) {
+          const opt = document.createElement("option");
+          opt.value = "";
+          opt.textContent = "내장 샘플 없음";
+          sel.appendChild(opt);
+          $("btnStreamSample").disabled = true;
+          return;
+        }
+        for (const s of samples) {
+          const opt = document.createElement("option");
+          opt.value = s.url;
+          const dur = s.duration_seconds ? ` (${s.duration_seconds}s)` : "";
+          opt.textContent = `${s.name}${dur}`;
+          sel.appendChild(opt);
+        }
+      } catch (err) {
+        log(`샘플 목록 로드 실패: ${err}`);
+      }
+    }
+
+    async function loadHealth() {
+      try {
+        const res = await fetch("/health");
+        const data = await res.json();
+        const gpu = data.gpu || {};
+        const gpuLabel = gpu.gpu_name
+          ? `${gpu.gpu_name} (${gpu.dtype}) · ${gpu.model_id}`
+          : `${gpu.device || "unknown"} · ${gpu.model_id || ""}`;
+        setLiveStatus(false, gpuLabel);
+        log(`서버 준비 완료: ${gpuLabel}`);
+      } catch (err) {
+        $("gpuText").textContent = "서버 연결 실패";
+        log(`헬스 체크 실패: ${err}`);
+      }
+    }
+
+    function buildWsUrl() {
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      const params = new URLSearchParams({
+        language: $("language").value,
+        transcript_mode: $("transcriptMode").value,
+        step_sec: $("stepSec").value,
+        silence_commit_sec: $("silenceCommitSec").value,
+        max_window_sec: $("maxWindowSec").value,
+        sample_rate: String(TARGET_SR),
+        pcm_format: "int16",
+      });
+      return `${proto}//${location.host}/ws/transcribe?${params.toString()}`;
+    }
+
+    function renderTranscript(committed, partial) {
+      const box = $("transcriptBox");
+      box.innerHTML = "";
+      if (!committed && !partial) {
+        const span = document.createElement("span");
+        span.className = "placeholder";
+        span.textContent = "음성 입력 대기 중...";
+        box.appendChild(span);
+        return;
+      }
+      if (committed) {
+        const c = document.createElement("span");
+        c.className = "committed";
+        c.textContent = committed + (partial ? " " : "");
+        box.appendChild(c);
+      }
+      if (partial) {
+        const p = document.createElement("span");
+        p.className = "partial";
+        p.textContent = partial;
+        box.appendChild(p);
+      }
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function downsampleTo16k(float32Data, inputSampleRate) {
+      if (inputSampleRate === TARGET_SR) return float32Data;
+      const ratio = inputSampleRate / TARGET_SR;
+      const outLen = Math.max(1, Math.round(float32Data.length / ratio));
+      const out = new Float32Array(outLen);
+      for (let i = 0; i < outLen; i++) {
+        const idx = i * ratio;
+        const low = Math.floor(idx);
+        const high = Math.min(low + 1, float32Data.length - 1);
+        const frac = idx - low;
+        out[i] = float32Data[low] * (1 - frac) + float32Data[high] * frac;
+      }
+      return out;
+    }
+
+    function float32ToInt16Bytes(float32) {
+      const pcm = new Int16Array(float32.length);
+      for (let i = 0; i < float32.length; i++) {
+        const s = Math.max(-1, Math.min(1, float32[i]));
+        pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      return pcm.buffer;
+    }
+
+    function openWebSocket() {
+      return new Promise((resolve, reject) => {
+        const url = buildWsUrl();
+        ws = new WebSocket(url);
+        ws.binaryType = "arraybuffer";
+
+        ws.onopen = () => log(`WebSocket 연결됨: ${url}`);
+        ws.onerror = (err) => {
+          log("WebSocket 오류 발생");
+          reject(err);
+        };
+        ws.onmessage = (event) => {
+          const msg = JSON.parse(event.data);
+          if (msg.type === "ready") {
+            resolve(msg);
+          } else if (msg.type === "partial" || msg.type === "final") {
+            renderTranscript(msg.committed_text || "", msg.partial_text || "");
+            $("mInfer").textContent = `${msg.inference_ms ?? 0} ms`;
+            $("mRtf").textContent = `${msg.rtf ?? 0}`;
+            $("mWindow").textContent = `${msg.window_seconds ?? 0}s`;
+            $("mTotal").textContent = `${msg.total_audio_seconds ?? 0}s`;
+            $("mRev").textContent = `${msg.revision ?? 0}`;
+            if (msg.finalized) {
+              log(`최종 확정 완료 (총 ${msg.total_audio_seconds}s)`);
+            }
+          } else if (msg.type === "reset") {
+            renderTranscript("", "");
+            $("mRev").textContent = "0";
+          } else if (msg.type === "error") {
+            log(`서버 오류: ${msg.message}`);
+          }
+        };
+        ws.onclose = () => {
+          log("WebSocket 연결 종료");
+          $("levelMeter").style.width = "0%";
+        };
+      });
+    }
+
+    function flushSendBuffer() {
+      if (!ws || ws.readyState !== WebSocket.OPEN || sendBufferSamples === 0) return;
+      const merged = new Float32Array(sendBufferSamples);
+      let offset = 0;
+      for (const chunk of sendBuffer) {
+        merged.set(chunk, offset);
+        offset += chunk.length;
+      }
+      sendBuffer = [];
+      sendBufferSamples = 0;
+      ws.send(float32ToInt16Bytes(merged));
+    }
+
+    async function startMic() {
+      try {
+        $("btnStartMic").disabled = true;
+        await openWebSocket();
+
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            channelCount: 1,
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+        });
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const source = audioCtx.createMediaStreamSource(mediaStream);
+        processorNode = audioCtx.createScriptProcessor(4096, 1, 1);
+
+        const stepSec = Math.max(0.1, parseFloat($("stepSec").value) || 0.5);
+        const targetChunkSamples = Math.round(TARGET_SR * stepSec);
+        sendBuffer = [];
+        sendBufferSamples = 0;
+
+        processorNode.onaudioprocess = (e) => {
+          const input = e.inputBuffer.getChannelData(0);
+          let sumSq = 0;
+          for (let i = 0; i < input.length; i++) sumSq += input[i] * input[i];
+          const rms = Math.sqrt(sumSq / input.length);
+          $("levelMeter").style.width = `${Math.min(100, Math.round(rms * 450))}%`;
+
+          const resampled = downsampleTo16k(input, audioCtx.sampleRate);
+          sendBuffer.push(resampled);
+          sendBufferSamples += resampled.length;
+
+          if (sendBufferSamples >= targetChunkSamples) {
+            flushSendBuffer();
+          }
+        };
+
+        source.connect(processorNode);
+        processorNode.connect(audioCtx.destination);
+        $("btnStop").disabled = false;
+        setLiveStatus(true);
+        renderTranscript("", "");
+        log(`마이크 스트리밍 시작 (${stepSec}s 청크 단위 전송)`);
+      } catch (err) {
+        log(`마이크 시작 실패: ${err.message || err}`);
+        $("btnStartMic").disabled = false;
+        await stopStreaming(false);
+      }
+    }
+
+    async function stopStreaming(finalize = true) {
+      if (fileAbortController) {
+        fileAbortController.abort();
+        fileAbortController = null;
+      }
+      if (playbackAudioEl) {
+        playbackAudioEl.pause();
+        playbackAudioEl = null;
+      }
+      if (processorNode) {
+        processorNode.disconnect();
+        processorNode = null;
+      }
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+      if (audioCtx) {
+        await audioCtx.close().catch(() => {});
+        audioCtx = null;
+      }
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        flushSendBuffer();
+        if (finalize) {
+          ws.send(JSON.stringify({ type: "finalize" }));
+          await new Promise((r) => setTimeout(r, 400));
+        }
+        ws.close();
+      }
+      ws = null;
+      $("btnStartMic").disabled = false;
+      $("btnStreamSample").disabled = false;
+      $("btnStop").disabled = true;
+      $("levelMeter").style.width = "0%";
+      setLiveStatus(false);
+    }
+
+    async function streamArrayBuffer(arrayBuf, displayName, playbackUrl = null) {
+      await stopStreaming(false);
+      try {
+        $("btnStartMic").disabled = true;
+        $("btnStreamSample").disabled = true;
+        $("btnStop").disabled = false;
+        fileAbortController = new AbortController();
+        const signal = fileAbortController.signal;
+
+        await openWebSocket();
+        setLiveStatus(true);
+        renderTranscript("", "");
+
+        const decodeCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const decoded = await decodeCtx.decodeAudioData(arrayBuf.slice(0));
+        const mono = new Float32Array(decoded.length);
+        for (let ch = 0; ch < decoded.numberOfChannels; ch++) {
+          const chData = decoded.getChannelData(ch);
+          for (let i = 0; i < decoded.length; i++) {
+            mono[i] += chData[i] / decoded.numberOfChannels;
+          }
+        }
+        const audio16k = downsampleTo16k(mono, decoded.sampleRate);
+        await decodeCtx.close();
+
+        const stepSec = Math.max(0.1, parseFloat($("stepSec").value) || 0.5);
+        const chunkSamples = Math.round(TARGET_SR * stepSec);
+        log(`파일 스트리밍 시작: ${displayName} (${(audio16k.length / TARGET_SR).toFixed(2)}s, ${stepSec}s 청크)`);
+
+        if ($("playAudioToggle").checked && playbackUrl) {
+          playbackAudioEl = new Audio(playbackUrl);
+          playbackAudioEl.play().catch(() => {});
+        }
+
+        for (let pos = 0; pos < audio16k.length; pos += chunkSamples) {
+          if (signal.aborted || !ws || ws.readyState !== WebSocket.OPEN) break;
+          const slice = audio16k.subarray(pos, Math.min(pos + chunkSamples, audio16k.length));
+          let sumSq = 0;
+          for (let i = 0; i < slice.length; i++) sumSq += slice[i] * slice[i];
+          $("levelMeter").style.width = `${Math.min(100, Math.round(Math.sqrt(sumSq / slice.length) * 450))}%`;
+
+          ws.send(float32ToInt16Bytes(slice));
+          await new Promise((r) => setTimeout(r, stepSec * 1000));
+        }
+
+        if (!signal.aborted && ws && ws.readyState === WebSocket.OPEN) {
+          ws.send(JSON.stringify({ type: "finalize" }));
+          await new Promise((r) => setTimeout(r, 800));
+        }
+      } catch (err) {
+        log(`파일 스트리밍 오류: ${err.message || err}`);
+      } finally {
+        await stopStreaming(false);
+        $("fileInput").value = "";
+      }
+    }
+
+    async function streamAudioFile(file) {
+      const arrayBuf = await file.arrayBuffer();
+      const blobUrl = URL.createObjectURL(file);
+      try {
+        await streamArrayBuffer(arrayBuf, file.name, blobUrl);
+      } finally {
+        URL.revokeObjectURL(blobUrl);
+      }
+    }
+
+    async function streamSelectedSample() {
+      const url = $("sampleSelect").value;
+      if (!url) return;
+      const name = $("sampleSelect").selectedOptions[0]?.textContent || url;
+      const res = await fetch(url);
+      if (!res.ok) {
+        log(`샘플 다운로드 실패: ${res.status}`);
+        return;
+      }
+      const arrayBuf = await res.arrayBuffer();
+      await streamArrayBuffer(arrayBuf, name, url);
+    }
+
+    $("btnStartMic").addEventListener("click", startMic);
+    $("btnStreamSample").addEventListener("click", streamSelectedSample);
+    $("btnStop").addEventListener("click", () => stopStreaming(true));
+    $("btnReset").addEventListener("click", () => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: "reset" }));
+      } else {
+        renderTranscript("", "");
+        $("mInfer").textContent = "-";
+        $("mRtf").textContent = "-";
+        $("mWindow").textContent = "-";
+        $("mTotal").textContent = "-";
+        $("mRev").textContent = "0";
+      }
+    });
+    $("fileInput").addEventListener("change", (e) => {
+      const file = e.target.files?.[0];
+      if (file) streamAudioFile(file);
+    });
+
+    loadHealth();
+    loadSamples();
+  </script>
+</body>
+</html>
